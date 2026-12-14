@@ -1,3 +1,5 @@
+<img align="right" src="https://raw.githubusercontent.com/psygames-lab/.github/main/profile/assets/psybridge.png" width="96" height="96" alt="PsyBridge">
+
 # PsyBridge
 
 [English](README.md) · [PsyGames Lab](https://github.com/psygames-lab/.github/blob/main/profile/README.zh-CN.md)
@@ -14,31 +16,7 @@ python -m venv .venv
 
 ## 服务架构
 
-```mermaid
-flowchart TB
-    subgraph Clients["Event collection SDKs"]
-        G("PsyGodot"):::sdk
-        W("PsyWeb"):::sdk
-    end
-    subgraph Bridge[" "]
-        B("PsyBridge<br/>Local service"):::bridge
-        B --> O("OBS control"):::sdk
-        B --> T("Clock observations"):::sdk
-        B --> M("Marker queue"):::sdk
-    end
-    G <-->|WebSocket| B
-    W <-->|WebSocket| B
-    O <--> OBS("OBS Studio"):::sdk
-    O --> D[("Session files")]:::data
-    T -->|via SDK| D
-    M --> D
-    M --> L("LSL or serial<br/>EEG acquisition"):::sdk
-    classDef sdk fill:#f6ebe4,stroke:#c8aaa0,color:#873b21
-    classDef bridge fill:#deebff,stroke:#4176cf,color:#183f87
-    classDef data fill:#f3f4f6,stroke:#94a3b8,color:#273449
-    style Clients fill:#dcfce7,stroke:#239862,color:#14532d
-    style Bridge fill:#deebff,stroke:#4176cf,color:#183f87
-```
+![PsyBridge 协调 OBS 录制、时钟观测和标记发送，SDK 和服务分别保存会话文件。](docs/assets/bridge-session.webp)
 
 SDK 写入行为事件和对时观测，Bridge 管理设备并写入发送记录和录像。
 
