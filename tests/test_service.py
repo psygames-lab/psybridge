@@ -1,0 +1,203 @@
+import asyncio
+import json
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from websockets.asyncio.client import connect
+from websockets.asyncio.server import serve
+from websockets.exceptions import InvalidStatus
+
+from psybridge.__main__ import parse_args
+from psybridge.devices import MarkerOutput
+from psybridge.service import Bridge, Session, message
+
+
+class ServiceTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.cfg = parse_args(["--output", str(self.folder)])
+        self.bridge = Bridge(self.cfg, "test-key")
+        self.server = await self.enterAsyncContext(serve(self.bridge.handle, "127.0.0.1", 0,
+                                                        origins=[None, self.cfg.origin]))
+        self.url = f"ws://127.0.0.1:{self.server.sockets[0].getsockname()[1]}/v1"
+        self.request = dict(event_id="e1", event_tag="hit", clock_id="game",
+                            source_usec=55, requested_usec=72, code=17)
+
+    async def ask(self, kind, body, rid=None):
+        packet = message(kind, "s1", rid or kind, body)
+        await self.ws.send(json.dumps(packet))
+        return await self.receive()
+
+    async def receive(self):
+        return json.loads(await asyncio.wait_for(self.ws.recv(), 3))
+
+    async def pair(self, token="test-key"):
+        self.ws = await self.enterAsyncContext(connect(self.url))
+        return await self.ask("hello", dict(token=token, clock_id="game", sdk="test", sdk_version="0.1"))
+
+    async def start(self):
+        self.assertEqual((await self.pair())["type"], "hello.ok")
+        ready = await self.ask("session.open", dict(driver=self.cfg.driver, record=False))
+        self.assertEqual(ready["type"], "session.ready")
+
+    async def test_auth_busy_and_device_selection(self):
+        with self.assertRaises(InvalidStatus):
+            async with connect(self.url, origin="http://example.invalid"):
+                pass
+        self.assertEqual((await self.pair("bad"))["body"]["reason"], "pairing_failed")
+        await self.pair()
+        denied = await self.ask("session.open", dict(driver="lsl", record=False))
+        self.assertEqual(denied["body"]["reason"], "unsupported_capability")
+        await self.start()
+        await self.pair()
+        busy = await self.ask("session.open", dict(driver="mock", record=False))
+        self.assertEqual(busy["body"]["reason"], "busy")
+
+    async def test_repeated_codes_duplicate_request_and_drain(self):
+        await self.start()
+        first = await self.ask("marker.request", self.request, "r1")
+        self.assertEqual(first["type"], "marker.accepted")
+        result = await self.receive()
+        self.assertEqual(result["body"]["status"], "simulated")
+        self.assertEqual(await self.ask("marker.request", self.request, "r1"), result)
+        rejected = await self.ask("marker.request", dict(self.request, code=0), "bad")
+        self.assertEqual(rejected["body"]["reason"], "invalid_code")
+        await self.ask("marker.request", dict(self.request, event_id="e2"), "r2")
+        self.assertEqual((await self.ask("session.close", {"counts": {"sent": 3}}))["type"], "marker.result")
+        closed = await self.receive()
+        self.assertEqual(closed["body"]["counts"], {"accepted": 2, "rejected": 1, "simulated": 2})
+        audit = (self.folder / "s1/markers.jsonl").read_text()
+        self.assertEqual(audit.count("marker.request"), 3)
+        self.assertNotIn("test-key", audit)
+
+    async def test_disconnect_releases_session(self):
+        await self.start()
+        await self.ws.close()
+        for _ in range(100):
+            if not self.bridge.busy:
+                break
+            await asyncio.sleep(0.01)
+        report = json.loads((self.folder / "s1/bridge.json").read_text())
+        self.assertEqual(report["status"], "interrupted")
+        await self.pair()
+        reply = await self.ask("session.open", dict(driver="mock", record=False))
+        self.assertEqual(reply["body"]["reason"], "session_exists")
+
+    async def test_device_error_is_terminal(self):
+        with patch.object(MarkerOutput, "send", side_effect=IOError):
+            await self.start()
+            await self.ask("marker.request", self.request)
+            self.assertEqual((await self.receive())["body"]["status"], "failed")
+            await self.ws.wait_closed()
+        self.assertTrue((self.folder / "s1/markers.jsonl").read_text().count("failed"))
+
+    async def test_audit_failure_releases_recording_and_marker_device(self):
+        original = Session.audit
+
+        def fail_result(session, packet):
+            if packet["type"] == "marker.result":
+                raise OSError("storage full")
+            original(session, packet)
+
+        with patch("psybridge.service.Recorder") as obs, patch.object(MarkerOutput, "close") as release, \
+                patch.object(Session, "audit", fail_result):
+            obs.return_value.start.return_value = {"status": "recording"}
+            obs.return_value.close.return_value = {"status": "archived"}
+            self.cfg.obs = True
+            await self.pair()
+            await self.ask("session.open", dict(driver="mock", record=True))
+            await self.ask("marker.request", self.request)
+            await asyncio.wait_for(self.ws.wait_closed(), 2)
+            for _ in range(100):
+                if not self.bridge.busy:
+                    break
+                await asyncio.sleep(0.01)
+            obs.return_value.close.assert_called_once()
+            release.assert_called_once()
+            report = json.loads((self.folder / "s1/bridge.json").read_text())
+            self.assertEqual(report["reason"], "audit_failed")
+
+    async def test_waits_for_obs_status_before_stopping_recording(self):
+        checking = threading.Event()
+        release = threading.Event()
+
+        def check():
+            checking.set()
+            release.wait(3)
+
+        with patch("psybridge.service.Recorder") as obs:
+            recorder = obs.return_value
+            recorder.start.return_value = {"status": "recording"}
+            recorder.is_paused.side_effect = check
+            recorder.close.return_value = {"status": "archived"}
+            self.cfg.obs = True
+            await self.pair()
+            await self.ask("session.open", dict(driver="none", record=True))
+            self.assertTrue(await asyncio.to_thread(checking.wait, 2))
+            closing = asyncio.create_task(self.ask("session.close", {"counts": {}}))
+            await asyncio.sleep(0.05)
+            recorder.close.assert_not_called()
+            release.set()
+            self.assertEqual((await closing)["body"]["obs"]["status"], "archived")
+
+    async def test_paused_obs_is_stopped_and_session_fails(self):
+        with patch("obsws_python.ReqClient") as client:
+            obs = client.return_value
+            status = obs.get_record_status.return_value
+            status.output_active = False
+            status.output_paused = False
+            obs.start_record.side_effect = lambda: setattr(status, "output_active", True)
+            obs.get_current_program_scene.return_value.scene_name = "test"
+            source = self.folder / "test.mkv"
+            source.write_bytes(b"partial")
+            obs.stop_record.return_value.output_path = str(source)
+            self.cfg.obs = True
+            await self.pair()
+            await self.ask("session.open", dict(driver="none", record=True))
+            status.output_paused = True
+            result = await self.ask("session.close", {"counts": {}})
+            obs.stop_record.assert_called_once()
+            self.assertEqual(result["body"]["reason"], "obs_paused")
+            self.assertEqual(result["body"]["status"], "interrupted")
+            self.assertEqual((self.folder / "s1/gameplay.mkv").read_bytes(), b"partial")
+
+    async def test_occupied_obs_not_stopped(self):
+        with patch("obsws_python.ReqClient") as client:
+            client.return_value.get_record_status.return_value.output_active = True
+            self.cfg.obs = True
+            await self.pair()
+            result = await self.ask("session.open", dict(driver="none", record=True))
+            self.assertEqual(result["body"]["reason"], "obs_busy")
+            await self.ws.close()
+            await asyncio.sleep(0.05)
+            client.return_value.stop_record.assert_not_called()
+
+
+class DeviceTest(unittest.TestCase):
+    def test_serial_loopback(self):
+        output = MarkerOutput("loop", "test", None, 115200)
+        try:
+            self.assertEqual(output.send(42)["status"], "simulated")
+        finally:
+            output.close()
+
+    def test_lsl_receives_repeated_codes(self):
+        import pylsl
+        import uuid
+        sid = str(uuid.uuid4())
+        output = MarkerOutput("lsl", sid, None, 115200)
+        try:
+            inlet = pylsl.StreamInlet(pylsl.resolve_byprop("source_id", sid, timeout=3)[0])
+            inlet.open_stream(timeout=3)
+            self.assertTrue(output.out.wait_for_consumers(3))
+            for code in (17, 17, 242):
+                reply = output.send(code)
+                sample, stamp = inlet.pull_sample(timeout=2)
+                self.assertEqual(sample, [code])
+                self.assertAlmostEqual(stamp, reply["lsl_seconds"])
+            inlet.close_stream()
+        finally:
+            output.close()

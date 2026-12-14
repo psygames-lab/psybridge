@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "psybridge"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["websockets>=14,<17"]
+
+[project.optional-dependencies]
+obs = ["obsws-python>=1.7,<2"]
+lsl = ["pylsl>=1.17,<2"]
+serial = ["pyserial>=3.5,<4"]
+devices = ["obsws-python>=1.7,<2", "pylsl>=1.17,<2", "pyserial>=3.5,<4"]
+
+[project.scripts]
+psybridge = "psybridge.__main__:main"
+
+[tool.setuptools]
+packages = ["psybridge"]

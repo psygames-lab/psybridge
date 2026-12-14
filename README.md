@@ -1,7 +1,29 @@
 # PsyBridge
 
-计划由本地 Python 服务统一管理录制、设备连接、打标与时钟观测。当前尚无可启动的服务。现有录制助手和模拟接收端仍由 PsyGodot 维护。
+本机服务同时只允许一局使用设备。需要 Python 3.11+。从本仓库启动（Windows PowerShell）。
 
-第一轮验证使用模拟接收端检查请求关联、去重、断线和关闭，再提取 OBS 控制。具体设备驱动需在确认设备型号及采集端证据后开发。
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python -m pip install -e .
+.\.venv\Scripts\python -m psybridge --output ./output
+```
 
-通信协议与迁移边界见 PsySpec 的 [架构设计](../psyspec/ARCHITECTURE.md) 第 4–7 节。
+将控制台本次生成的配对码粘贴进 Godot 校准界面或 [Web 示例](../psyweb/README.md)。也可以设置进程环境变量 `PSY_TOKEN`，此时不回显配对码。一次服务运行可顺序接入多局。只在 `127.0.0.1:18761/v1` 监听。更换网页来源用 `--origin http://127.0.0.1:8000`，浏览器地址需完全匹配。原生 SDK 可不携带 Origin。收到会话关闭回执后再按 Ctrl+C 退出。
+
+## 设备
+
+默认 mock 无硬件依赖。需要设备或完整测试时用 `.\.venv\Scripts\python -m pip install -e ".[devices]"`，也可按需选装 `lsl`、`serial` 或 `obs`。下面的参数附加在启动命令之后。SDK 的 driver 必须与服务匹配。纯录像使用 driver 为 `none`。
+
+| 服务选项 | 观测含义 |
+|---|---|
+| `--driver mock` | 软件模拟结果 |
+| `--driver loop` | 通过 pyserial 回环读回同一字节，结果为模拟 |
+| `--driver lsl` | 就绪前创建不规则采样、单通道 int32 的 PsyGames / Markers 流，以会话 ID 为 source_id。推送时记录 LSL 时间。Bridge 等待最多 15 秒，确认有订阅者后才允许首个锚点。无订阅时报告 lsl_no_consumer |
+| `--driver serial --serial-port COM5 --baud 115200` | 示例端口需换为实际端口。仅支持写一个研究码字节的 8N1 设备，码值 1–255。无自动补零、脉宽控制或硬件回执 |
+| `--obs --obs-port 4455` | 允许请求录制。先启动 OBS 并配置窗口、应用音频和 WebSocket。密码通过环境变量 `PSY_OBS_PASSWORD` 传入。录制期间保持场景和手动录制状态不变 |
+
+在 `output/<session_id>/` 写入 `bridge.json`、`markers.jsonl` 和启用时的 `gameplay.*`。SDK 文件可存放在独立目录。已存在的打标日志拒绝覆盖。中断时不要重放标记。软件返回不能证明 EEG 收码。
+
+Bridge 每秒及结束时检查 OBS 录制状态。检测到暂停会中断会话并保留已录片段。短于轮询间隔的暂停可能漏检。录像归档时会检查文件非空，实际画面与声音请用实验场景单独确认。
+
+安装设备依赖后运行 `.\.venv\Scripts\python -m unittest discover -s tests -v`。包含真实本机 LSL 收发和串口模拟回环，无需物理设备。对照方法见 [PsySpec](../psyspec/README.md)。
