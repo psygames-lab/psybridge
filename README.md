@@ -22,7 +22,11 @@ The default endpoint is `ws://127.0.0.1:18761/v1`. The browser origin must match
 
 ## How a session works
 
-![PsyBridge coordinates OBS recording, clock observations and marker output. The SDK and Bridge save separate session files.](docs/assets/bridge-session.webp)
+The diagram follows one accepted marker request. The SDK samples the clocks at the start, every five seconds and at the end of the session.
+
+![The SDK pairs, opens a session, exchanges clock readings, requests a marker and closes the session. PsyBridge replies at each step and keeps its own logs.](docs/assets/session.png)
+
+`marker.accepted` means the request entered the queue. `marker.result` reports the driver outcome. Check the EEG recording for receipt. A rejected request returns `marker.rejected` instead. The SDK never retries automatically.
 
 The SDK writes the events and clock observations. PsyBridge writes `bridge.json`, `markers.jsonl` and any `gameplay.*` recording under `output/<session_id>/`. You can keep the two folders separate. The service refuses to overwrite a marker log.
 

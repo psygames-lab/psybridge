@@ -16,7 +16,11 @@ python -m venv .venv
 
 ## 服务架构
 
-![PsyBridge 协调 OBS 录制、时钟观测和标记发送，SDK 和服务分别保存会话文件。](docs/assets/bridge-session.webp)
+下图以一次成功入队的打标请求为例。SDK 在会话首尾及期间每五秒采集一次对时观测。
+
+![SDK 与 PsyBridge 依次配对、打开会话、交换时钟读数、请求打标和关闭会话。双方分别保留日志。](docs/assets/session.png)
+
+`marker.accepted` 表示请求已经入队，`marker.result` 报告驱动的执行结果。是否收到标记要查 EEG 采集记录。如果请求被拒绝，Bridge 会返回 `marker.rejected`。SDK 不会自动重发。
 
 SDK 写入行为事件和对时观测，Bridge 管理设备并写入发送记录和录像。
 
