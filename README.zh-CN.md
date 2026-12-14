@@ -1,4 +1,4 @@
-<img align="right" src="https://raw.githubusercontent.com/psygames-lab/.github/main/profile/assets/psybridge.png" width="96" height="96" alt="PsyBridge">
+<img align="right" src="https://raw.githubusercontent.com/psygames-lab/.github/main/profile/assets/marks/psybridge.png" width="96" height="96" alt="PsyBridge">
 
 # PsyBridge
 
