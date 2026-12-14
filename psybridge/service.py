@@ -6,7 +6,7 @@ from collections import Counter
 
 from websockets.exceptions import ConnectionClosed
 
-from .devices import MarkerOutput, Recorder
+from .devices import MarkerOutput, Recorder, check_devices
 
 VERSION = "0.1"
 CLOCK = "bridge_perf_counter"
@@ -221,7 +221,12 @@ class Bridge:
                         error = "invalid_clock"
                     else:
                         paired = (sid, body["clock_id"])
-                        await reply("hello.ok", dict(clock_id=CLOCK, driver=self.cfg.driver, record=self.cfg.obs))
+                        info = dict(clock_id=CLOCK, driver=self.cfg.driver, record=self.cfg.obs)
+                        check = body.get("check")
+                        if isinstance(check, dict):
+                            info["check"] = await asyncio.to_thread(
+                                check_devices, self.cfg, check.get("driver"), check.get("record") is True)
+                        await reply("hello.ok", info)
                 elif sid != paired[0]:
                     error = "session_mismatch"
                 elif kind == "clock.ping" and type(body.get("t0_usec")) is int:

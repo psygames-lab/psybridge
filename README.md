@@ -24,6 +24,22 @@ The default `mock` driver needs no equipment. Copy the pairing code into the [Ps
 
 The default endpoint is `ws://127.0.0.1:18761/v1`. The browser origin must match `http://127.0.0.1:8000` exactly. Set `--origin` for another local origin. Native clients can omit the Origin header.
 
+## Game-managed service
+
+A desktop launcher can run `python -I -u -m psybridge --managed` with private stdin and stdout pipes, choosing driver, OBS and output options as usual. The service binds an ephemeral loopback port and returns a single JSON line containing `port` and a fresh `token`. Keep both in memory. A line or EOF on stdin stops the service. Standalone launches retain the usual pairing workflow.
+
+With `--managed --obs` on Windows, the service uses the existing `%LOCALAPPDATA%/PsyGodotCapture/obs` WebSocket settings and starts that portable copy minimized if needed. An explicit `--obs-port` or `PSY_OBS_PASSWORD` selects the existing-server workflow. The probe never changes the OBS configuration.
+
+An authenticated `hello` can request a readiness check. For OBS this queries recording status. For serial it checks the configured port list. LSL checks library availability until a real session can wait for a consumer. Mock runs without physical devices. Preflight never sends markers or starts recording.
+
+## Video dependency check
+
+PsyBridge owns OBS discovery and authorization. The `obs` extra supplies the WebSocket client. The operator supplies OBS Studio. Games and marker-only sessions can run without OBS.
+
+Run `python -m psybridge --check-obs` or `.\PsyBridge.exe --check-obs` to use the same discovery path as managed video. Exit code 0 means authenticated and idle. The check never starts or stops a recording. An unreachable server can mean OBS is missing, stopped or listening elsewhere. [Install OBS Studio](https://obsproject.com/download) if needed, enable WebSocket and retry. Use `--obs-port` and the process environment variable `PSY_OBS_PASSWORD` for an existing server. Verify scene content and sound separately.
+
+To build a standalone Windows helper, use a fresh Python 3.11+ virtual environment in this repository. Run `python -m pip install ".[devices]" "pyinstaller>=6,<7"` followed by `python build_windows.py`. Keep the entire `dist/PsyBridge` directory together. Each game can distribute this helper without copying OBS settings or requiring a system Python.
+
 ## How a session works
 
 The diagram follows one accepted marker request. The SDK samples the clocks at the start, every five seconds and at the end of the session.

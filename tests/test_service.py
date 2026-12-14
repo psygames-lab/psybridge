@@ -11,7 +11,7 @@ from websockets.asyncio.server import serve
 from websockets.exceptions import InvalidStatus
 
 from psybridge.__main__ import parse_args
-from psybridge.devices import MarkerOutput
+from psybridge.devices import MarkerOutput, check_devices, connect_obs
 from psybridge.service import Bridge, Session, message
 
 
@@ -42,6 +42,29 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.pair())["type"], "hello.ok")
         ready = await self.ask("session.open", dict(driver=self.cfg.driver, record=False))
         self.assertEqual(ready["type"], "session.ready")
+
+    async def test_preflight_does_not_start_a_session(self):
+        self.cfg.obs = True
+        self.ws = await self.enterAsyncContext(connect(self.url))
+        body = dict(token="test-key", clock_id="game", sdk="test", sdk_version="0.1",
+                    check={"driver": "mock", "record": True})
+        with patch("psybridge.devices.Recorder") as recorder:
+            client = recorder.return_value.client
+            client.get_record_status.return_value.output_active = False
+            reply = await self.ask("hello", body)
+            self.assertEqual(reply["body"]["check"], "ready")
+            client.disconnect.assert_called_once()
+            recorder.return_value.start.assert_not_called()
+        self.assertFalse(self.bridge.busy)
+        self.assertEqual(list(self.folder.iterdir()), [])
+
+    async def test_no_device_probe_before_authorization(self):
+        self.ws = await self.enterAsyncContext(connect(self.url))
+        with patch("psybridge.service.check_devices") as check:
+            reply = await self.ask("hello", dict(token="bad", clock_id="game", sdk="test",
+                                                 sdk_version="0.1", check={"driver":"mock", "record":True}))
+            self.assertEqual(reply["body"]["reason"], "pairing_failed")
+            check.assert_not_called()
 
     async def test_auth_busy_and_device_selection(self):
         with self.assertRaises(InvalidStatus):
@@ -177,6 +200,52 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
 
 
 class DeviceTest(unittest.TestCase):
+    def test_obs_preflight_matches_managed_and_never_records(self):
+        with patch.dict("os.environ", {"PSY_OBS_PASSWORD": ""}):
+            cfg = parse_args(["--check-obs"])
+            self.assertIsNone(cfg.obs_port)
+            self.assertEqual(parse_args(["--check-obs", "--obs-port", "4457"]).obs_port, 4457)
+        with patch("psybridge.devices.Recorder") as recorder:
+            client = recorder.return_value.client
+            client.get_record_status.return_value.output_active = False
+            self.assertEqual(check_devices(cfg, "none", True), "ready")
+            client.get_record_status.return_value.output_active = True
+            self.assertEqual(check_devices(cfg, "none", True), "obs_busy")
+            self.assertEqual(client.disconnect.call_count, 2)
+            client.start_record.assert_not_called()
+            client.stop_record.assert_not_called()
+
+    def test_managed_obs_launch_and_reuse(self):
+        with tempfile.TemporaryDirectory() as local, patch.dict("os.environ", {"LOCALAPPDATA": local, "PSY_OBS_PASSWORD": ""}):
+            root = Path(local) / "PsyGodotCapture/obs"
+            binary = root / "bin/64bit/obs64.exe"
+            binary.parent.mkdir(parents=True)
+            binary.touch()
+            path = root / "config/obs-studio/plugin_config/obs-websocket/config.json"
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps(dict(server_enabled=True, server_port=4456, server_password="fixture")))
+            cfg = parse_args(["--managed", "--obs"])
+            with patch("obsws_python.ReqClient") as client, patch("subprocess.Popen") as launch, patch("time.sleep"):
+                connected = client.return_value
+                connected.get_record_status.return_value.output_active = False
+                client.side_effect = [ConnectionRefusedError(), connected, connected, connected]
+                self.assertEqual(check_devices(cfg, "none", True), "ready")
+                self.assertEqual(check_devices(cfg, "mock", True), "ready")
+                launch.assert_called_once()
+                self.assertNotIn("fixture", str(launch.call_args))
+                client.assert_called_with(host="127.0.0.1", port=4456, password="fixture", timeout=5)
+                connected.start_record.assert_not_called()
+                connected.stop_record.assert_not_called()
+                connect_obs(parse_args(["--managed", "--obs", "--obs-port", "4555"]).obs_port)
+                client.assert_called_with(host="127.0.0.1", port=4555, password="", timeout=5)
+
+    def test_missing_obs_client_is_distinct_from_unreachable_server(self):
+        cfg = parse_args(["--obs"])
+        with patch("psybridge.devices.Recorder", side_effect=ImportError):
+            self.assertEqual(check_devices(cfg, "none", True), "obs_dependency_missing")
+        with patch("psybridge.devices.Recorder", side_effect=ConnectionRefusedError):
+            self.assertEqual(check_devices(cfg, "none", True), "obs_unreachable")
+
     def test_serial_loopback(self):
         output = MarkerOutput("loop", "test", None, 115200)
         try:

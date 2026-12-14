@@ -1,8 +1,47 @@
 """Only the service operator selects device endpoints."""
+import json
 import os
 import shutil
+import subprocess
 import time
 from pathlib import Path
+
+
+def check_devices(config, driver, record):
+    """Authenticated readiness probe. Never send a marker or start a recording."""
+    if driver not in ("none", config.driver):
+        return "driver_mismatch"
+    try:
+        if driver == "serial":
+            from serial.tools.list_ports import comports
+
+            if config.serial_port not in [p.device for p in comports()]:
+                return "serial_missing"
+        elif driver == "lsl":
+            from pylsl import library_version
+
+            library_version()
+        elif driver == "loop":
+            MarkerOutput("loop", "", None, config.baud).close()
+    except Exception:
+        return "driver_unavailable"
+    if record:
+        if not config.obs:
+            return "obs_disabled"
+        try:
+            recorder = Recorder(config.obs_port)
+            try:
+                if recorder.client.get_record_status().output_active:
+                    return "obs_busy"
+            finally:
+                recorder.client.disconnect()
+        except ImportError:
+            return "obs_dependency_missing"
+        except (ConnectionRefusedError, TimeoutError):
+            return "obs_unreachable"
+        except Exception:
+            return "obs_unavailable"
+    return "ready"
 
 
 class MarkerOutput:
@@ -46,12 +85,47 @@ class MarkerOutput:
         self.out = None
 
 
+def connect_obs(port):
+    from obsws_python import ReqClient
+
+    # Only managed launches without explicit OBS settings request discovery.
+    local = os.getenv("LOCALAPPDATA")
+    if port is None and local:
+        root = Path(local) / "PsyGodotCapture/obs"
+        binary = root / "bin/64bit/obs64.exe"
+        config = root / "config/obs-studio/plugin_config/obs-websocket/config.json"
+        if binary.is_file() and config.is_file():
+            settings = json.loads(config.read_text(encoding="utf-8-sig"))
+            if not settings.get("server_enabled"):
+                raise ConnectionRefusedError("OBS WebSocket disabled")
+
+            def connect():
+                return ReqClient(host="127.0.0.1", port=int(settings["server_port"]),
+                                 password=settings.get("server_password", ""), timeout=5)
+
+            try:
+                return connect()
+            except ConnectionRefusedError:
+                pass
+            subprocess.Popen([str(binary), "--portable", "--minimize-to-tray",
+                              "--disable-shutdown-check", "--disable-updater"],
+                             cwd=binary.parent, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            deadline = time.monotonic() + 9
+            while time.monotonic() < deadline:
+                time.sleep(0.25)
+                try:
+                    return connect()
+                except ConnectionRefusedError:
+                    continue
+            raise TimeoutError("Portable OBS did not start")
+    return ReqClient(host="127.0.0.1", port=port or 4455,
+                     password=os.getenv("PSY_OBS_PASSWORD", ""), timeout=5)
+
+
 class Recorder:
     def __init__(self, port):
-        from obsws_python import ReqClient
-
-        self.client = ReqClient(host="127.0.0.1", port=port,
-                                password=os.getenv("PSY_OBS_PASSWORD", ""), timeout=5)
+        self.client = connect_obs(port)
         self.owned = False
 
     def start(self):

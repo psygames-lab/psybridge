@@ -18,6 +18,16 @@ python -m venv .venv
 
 将控制台本次生成的配对码粘贴进 Godot 校准界面或 [Web 示例](https://github.com/psygames-lab/psyweb/blob/main/README.zh-CN.md)。也可以设置进程环境变量 `PSY_TOKEN`，此时不回显配对码。一次服务运行可顺序接入多局。只在 `127.0.0.1:18761/v1` 监听。更换网页来源用 `--origin http://127.0.0.1:8000`，浏览器地址需完全匹配。原生 SDK 可不携带 Origin。收到会话关闭回执后再按 Ctrl+C 退出。
 
+桌面游戏可以通过私有管道启动 `--managed` 模式。服务为本次运行分配本地端口和临时凭证，游戏退出或关闭管道时自动停止。授权后可以查询 OBS 录制状态、串口是否存在和 LSL 库是否可用。检查不录制、不发标记。Mock 模式无需硬件。
+
+## 视频依赖检查
+
+PsyBridge 负责发现和连接 OBS。安装 `.[obs]` 会提供 WebSocket 客户端，OBS Studio 由使用者在本机提供。只玩游戏、记录行为或打标时均无需 OBS。
+
+运行 `python -m psybridge --check-obs` 或 `.\PsyBridge.exe --check-obs` 会按游戏托管模式检查，成功授权且空闲时退出码为 0。检查不会开始或停止录像。无法连接时请按需[安装 OBS Studio](https://obsproject.com/download)、启动并启用 WebSocket。已有服务可指定 `--obs-port` 和进程环境变量 `PSY_OBS_PASSWORD`。画面和声音需要另行确认。
+
+在本仓库的全新 Python 3.11+ 虚拟环境中执行 `python -m pip install ".[devices]" "pyinstaller>=6,<7"` 和 `python build_windows.py`。完整分发 `dist/PsyBridge` 目录即可，目标机无需安装 Python，包中不含 OBS 或个人配置。
+
 ## 服务架构
 
 下图以一次成功入队的打标请求为例。SDK 在会话首尾及期间每五秒采集一次对时观测。
