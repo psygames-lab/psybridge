@@ -8,6 +8,22 @@
 
 [English](README.md) · [官网](https://psygames-lab.github.io/) · [PsyGames Lab](https://github.com/psygames-lab/.github/blob/main/profile/README.zh-CN.md)
 
+## Windows 桌面端
+
+解压后运行 **PsyBridge Desktop.exe**，保留旁边的 `_internal` 目录。关窗后服务驻留托盘，**Settings → Quit** 退出。源码运行用 `python -m pip install -e ".[desktop]"` 和 `python -m psybridge --desktop`。
+
+- 网页选择视频或 Mock 后会自动连接。在桌面端核对完整网址后点击 **Trust site**。同一来源的所有页面都可以请求录制与打标，**Revoke** 可撤销并断开连接。打包版可勾选 **Allow browser launch** 为当前用户注册网页唤起，移动目录前请先取消勾选。
+- 请用独立浏览器窗口。视频含浏览器边框，音频可能含其他标签页的声音。切换标签会中断采集。已有便携版 OBS 可自动启动，常规版请先打开并启用 WebSocket。退出工作室模式，停止其他输出，静音全局桌面音频和麦克风。游戏启动后使用临时窗口场景，结束时恢复原场景。
+- **Open folder** 打开最近会话。网页视频默认存入 `~/Documents/PsyBridge`，行为日志在网页内另行导出。原生游戏沿用游戏输出目录。LSL 或串口需先在桌面端选择并点击 **Apply**，Mock 无需实体设备。
+
+### 实时标记
+
+首次连接前，**Preview 243** 可以预览本地模拟效果，不发送也不写日志。游戏内选择 **Mock**，发送测试码或开始游戏，面板会显示本局最近 100 条结果，包括拒绝与失败。点击一行查看对应数据，点击 **Latest** 跟随最新标记。新会话会清空面板，**Open folder** 可查看完整的 `markers.jsonl`。
+
+例如，标记 10 在模拟接收端显示为 LSL 单通道整型样本 `[10]`、串口字节 `0x0A`、TTL 八位电平 `00001010`（高位在左）。这些格式在内存中模拟，不打开串口、不发布 LSL 流、不模拟物理时延。**Echo verified** 表示软件回环已收到相同字节，**Driver returned** 表示驱动调用完成。真实设备是否收到，需要在采集端核对。
+
+## 命令行服务
+
 本机服务同时只允许一局使用设备。需要 Python 3.11+。从本仓库启动（Windows PowerShell）。
 
 ```powershell

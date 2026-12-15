@@ -10,6 +10,24 @@
 
 Connect an experiment to LSL, a serial device or OBS Studio. PsyBridge runs on the experiment computer and handles one active device session at a time.
 
+## PsyBridge Desktop for Windows
+
+Extract **PsyBridge Desktop** and open **PsyBridge Desktop.exe**. Keep the bundled `_internal` folder beside it. Closing the panel leaves the service in the tray. **Settings** contains the device, website and recording controls. **Settings → Quit** ends the service. To build from source, run `python -m pip install -e ".[desktop]" "pyinstaller>=6,<7"`, then `python build_windows.py --desktop`. For development use `python -m psybridge --desktop`.
+
+1. Choose **Mock** in a game's Study Tools for a hardware-free run. Desktop also accepts loopback. Select LSL or a serial port in Desktop and click **Apply** before connecting a physical setup. **Check devices** checks the saved output and OBS without sending markers or recording.
+2. A web game connects on loopback port 18761. Verify the full website address before clicking **Trust site**. This grants marker and window recording access to all pages at that origin until **Revoke**, which also disconnects the site. Only trust sites you control. **Allow browser launch** optionally registers `psybridge://start` for the current Windows user. Turn it off before moving the extracted folder.
+3. Use a separate Chrome, Edge or Firefox window. The recording includes the browser frame and may include audio from other tabs. Switching tabs interrupts the run. Native games using PsyGodot discover the running service and keep their own output directory. Without Desktop, packaged games start a private helper.
+4. For video use a visible game window. Desktop can start the configured portable OBS described below. With a standard installation, open OBS and enable its WebSocket server. Desktop reads the local configuration. Mute desktop and microphone sources, finish other outputs and exit Studio Mode. A readiness check briefly creates a window source in a temporary scene. Play selects the game window, fits it to the canvas and captures application audio. Closing the session removes the temporary scene and restores the previous one. A missing or ambiguous window blocks capture.
+5. **Open folder** opens the last session or the default web directory under `~/Documents/PsyBridge`. Change the web directory with **Settings → Change folder**. **Stop session** interrupts the run and finalizes available files. Export the browser log separately before leaving the game.
+
+Desktop and the CLI share one service implementation. Run one listener per port. The CLI below supports explicit operator-managed scenes and keys under **Advanced**.
+
+### Marker monitor
+
+**Preview 243** shows a local example before the first session, without writing a log or sending a trigger. For live input select **Mock** in the game and send a test marker or start a run. Pick a row to inspect it and click **Latest** to follow new arrivals. Each new session replaces the previous view. The monitor keeps the latest 100 results and rejections. **Open folder** gives access to the complete `markers.jsonl`.
+
+For example, marker 10 appears as a single LSL int32 sample `[10]`, one serial byte `0x0A` and eight TTL lines `00001010`, highest bit first. These are in-memory simulations of the receiving formats. They do not open ports, publish streams or model physical timing. **Echo verified** means the software loopback returned the byte. **Driver returned** means the LSL or serial call finished. Confirm hardware receipt separately on the acquisition system.
+
 ## Start a local service
 
 Use Python 3.11 or later. From the repository root, run these commands in PowerShell. On macOS and Linux, use `.venv/bin/python` in place of `.\.venv\Scripts\python`.

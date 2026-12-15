@@ -12,6 +12,7 @@ dependencies = ["websockets>=14,<17"]
 obs = ["obsws-python>=1.7,<2"]
 lsl = ["pylsl>=1.17,<2"]
 serial = ["pyserial>=3.5,<4"]
+desktop = ["psybridge[devices]", "pystray>=0.19", "Pillow>=10", "customtkinter>=5.2,<7"]
 devices = ["obsws-python>=1.7,<2", "pylsl>=1.17,<2", "pyserial>=3.5,<4"]
 
 [project.scripts]
@@ -19,3 +20,6 @@ psybridge = "psybridge.__main__:main"
 
 [tool.setuptools]
 packages = ["psybridge"]
+
+[tool.setuptools.package-data]
+psybridge = ["assets/*"]

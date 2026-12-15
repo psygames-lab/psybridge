@@ -6,6 +6,8 @@ import subprocess
 import time
 from pathlib import Path
 
+from .capture import WindowScene
+
 
 def check_devices(config, driver, record):
     """Authenticated readiness probe. Never send a marker or start a recording."""
@@ -33,8 +35,12 @@ def check_devices(config, driver, record):
             try:
                 if recorder.client.get_record_status().output_active:
                     return "obs_busy"
+                if target := getattr(config, "target", None):
+                    recorder.scene.prepare(target, activate=False)
             finally:
-                recorder.client.disconnect()
+                recorder.disconnect()
+        except RuntimeError as exc:
+            return str(exc) if str(exc) in ("window_missing", "obs_busy", "obs_audio") else "obs_unavailable"
         except ImportError:
             return "obs_dependency_missing"
         except (ConnectionRefusedError, TimeoutError):
@@ -94,7 +100,10 @@ def connect_obs(port):
         root = Path(local) / "PsyGodotCapture/obs"
         binary = root / "bin/64bit/obs64.exe"
         config = root / "config/obs-studio/plugin_config/obs-websocket/config.json"
-        if binary.is_file() and config.is_file():
+        portable = binary.is_file() and config.is_file()
+        if not portable and os.getenv("APPDATA"):
+            config = Path(os.environ["APPDATA"]) / "obs-studio/plugin_config/obs-websocket/config.json"
+        if config.is_file():
             settings = json.loads(config.read_text(encoding="utf-8-sig"))
             if not settings.get("server_enabled"):
                 raise ConnectionRefusedError("OBS WebSocket disabled")
@@ -106,7 +115,8 @@ def connect_obs(port):
             try:
                 return connect()
             except ConnectionRefusedError:
-                pass
+                if not portable:
+                    raise
             subprocess.Popen([str(binary), "--portable", "--minimize-to-tray",
                               "--disable-shutdown-check", "--disable-updater"],
                              cwd=binary.parent, stdin=subprocess.DEVNULL,
@@ -127,11 +137,22 @@ class Recorder:
     def __init__(self, port):
         self.client = connect_obs(port)
         self.owned = False
+        self.scene = WindowScene(self.client)
 
-    def start(self):
+    def disconnect(self):
+        try:
+            self.scene.restore()
+        finally:
+            self.client.disconnect()
+
+    def start(self, target=None):
         if self.client.get_record_status().output_active:
             raise RuntimeError("obs_busy")
+        if target:
+            self.scene.prepare(target, activate=True)
         scene = self.client.get_current_program_scene().scene_name
+        if target and scene != self.scene.name:
+            raise RuntimeError("window_missing")
         self.client.start_record()
         self.owned = True
         for _ in range(50):
@@ -147,10 +168,14 @@ class Recorder:
             raise RuntimeError("obs_stopped")
         return status.output_paused
 
+    def scene_changed(self):
+        return self.scene.created and self.client.get_current_program_scene().scene_name != self.scene.name
+
     def close(self, folder):
         try:
             if self.owned:
                 paused = self.is_paused()
+                changed = self.scene_changed()
                 source = Path(self.client.stop_record().output_path)
                 self.owned = False
                 target = folder / ("gameplay" + source.suffix)
@@ -173,6 +198,6 @@ class Recorder:
                     shutil.move(staged, target)
                 if not target.stat().st_size:
                     raise IOError("empty_recording")
-                return {"status": "archived", "video": target.name, "paused": paused}
+                return {"status": "archived", "video": target.name, "paused": paused, "scene_changed": changed}
         finally:
-            self.client.disconnect()
+            self.disconnect()

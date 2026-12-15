@@ -53,7 +53,7 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
             client.get_record_status.return_value.output_active = False
             reply = await self.ask("hello", body)
             self.assertEqual(reply["body"]["check"], "ready")
-            client.disconnect.assert_called_once()
+            recorder.return_value.disconnect.assert_called_once()
             recorder.return_value.start.assert_not_called()
         self.assertFalse(self.bridge.busy)
         self.assertEqual(list(self.folder.iterdir()), [])
@@ -155,6 +155,7 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
             recorder = obs.return_value
             recorder.start.return_value = {"status": "recording"}
             recorder.is_paused.side_effect = check
+            recorder.scene_changed.return_value = False
             recorder.close.return_value = {"status": "archived"}
             self.cfg.obs = True
             await self.pair()
@@ -211,7 +212,7 @@ class DeviceTest(unittest.TestCase):
             self.assertEqual(check_devices(cfg, "none", True), "ready")
             client.get_record_status.return_value.output_active = True
             self.assertEqual(check_devices(cfg, "none", True), "obs_busy")
-            self.assertEqual(client.disconnect.call_count, 2)
+            self.assertEqual(recorder.return_value.disconnect.call_count, 2)
             client.start_record.assert_not_called()
             client.stop_record.assert_not_called()
 

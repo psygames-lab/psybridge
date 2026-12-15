@@ -3,8 +3,11 @@ import json
 import re
 import time
 from collections import Counter
+from copy import copy
 
 from websockets.exceptions import ConnectionClosed
+
+from .capture import target_for
 
 from .devices import MarkerOutput, Recorder, check_devices
 
@@ -39,6 +42,7 @@ class Session:
                            driver=options["driver"], catalog=options.get("catalog"),
                            status="opening", counts=self.counts)
         self.record = options["record"]
+        self.feed = None
 
     def save(self):
         temp = self.folder / "bridge.tmp"
@@ -58,7 +62,7 @@ class Session:
         if self.record:
             self.recorder = await asyncio.to_thread(Recorder, self.cfg.obs_port)
             self.report["obs"] = {"status": "starting"}
-            self.report["obs"] = await asyncio.to_thread(self.recorder.start)
+            self.report["obs"] = await asyncio.to_thread(self.recorder.start, self.cfg.target)
             self.monitor = asyncio.create_task(self.watch_obs())
         self.report["status"] = "active"
         self.save()
@@ -77,6 +81,9 @@ class Session:
                 except asyncio.TimeoutError:
                     if await asyncio.to_thread(self.recorder.is_paused):
                         await self.interrupt("obs_paused")
+                        return
+                    if await asyncio.to_thread(self.recorder.scene_changed):
+                        await self.interrupt("scene_changed")
                         return
         except Exception:
             await self.interrupt("obs_lost")
@@ -115,6 +122,8 @@ class Session:
         self.audit(reply)
         if not reason:
             self.queue.put_nowait((rid, body))
+        elif self.feed:
+            self.feed.add(body, state, received, reason)
         return reply
 
     def dispatch(self, code):
@@ -143,6 +152,8 @@ class Session:
             reply = message("marker.result", self.sid, rid, result)
             self.requests[rid] = (body, reply)
             self.audit(reply)
+            if self.feed:
+                self.feed.add(body, result["status"], result.get("send_started_usec", now()), result.get("reason", ""))
             try:
                 await self.ws.send(json.dumps(reply))
             except ConnectionClosed:
@@ -167,7 +178,9 @@ class Session:
             try:
                 archive = await asyncio.to_thread(self.recorder.close, self.folder)
                 self.report["obs"].update(archive or {"status": "failed"})
-                if archive and archive.get("paused"):
+                if archive and archive.get("scene_changed"):
+                    self.stop_reason = "scene_changed"
+                elif archive and archive.get("paused"):
                     self.stop_reason = "obs_paused"
             except Exception as exc:
                 self.stop_reason = "archive_failed"
@@ -185,9 +198,25 @@ class Session:
 
 
 class Bridge:
-    def __init__(self, cfg, token):
+    def __init__(self, cfg, token, desktop=None):
         self.cfg, self.token = cfg, token
-        self.busy = False
+        self.desktop = desktop
+        self.active = None
+
+    @property
+    def busy(self):
+        return self.active is not None
+
+    async def authorize(self, ws, body):
+        cfg = copy(self.cfg)
+        cfg.target = None
+        if self.desktop:
+            cfg = await self.desktop.authorize(ws, body, cfg, self.token)
+        elif body.get("token") != self.token:
+            return None
+        if cfg and (self.desktop or cfg.managed):
+            cfg.target = target_for(body)
+        return cfg
 
     async def handle(self, ws):
         if ws.request.path != "/v1":
@@ -215,17 +244,24 @@ class Bridge:
                 elif not valid_id(sid) or not valid_id(rid) or not isinstance(body, dict):
                     error = "invalid_request"
                 elif not paired:
-                    if kind != "hello" or body.get("token") != self.token:
+                    if kind != "hello":
                         error = "pairing_failed"
                     elif not valid_id(body.get("clock_id")):
                         error = "invalid_clock"
+                    elif not (cfg := await self.authorize(ws, body)):
+                        error = "site_denied" if self.desktop else "pairing_failed"
                     else:
                         paired = (sid, body["clock_id"])
-                        info = dict(clock_id=CLOCK, driver=self.cfg.driver, record=self.cfg.obs)
+                        info = dict(clock_id=CLOCK, driver=cfg.driver, record=cfg.obs)
                         check = body.get("check")
                         if isinstance(check, dict):
-                            info["check"] = await asyncio.to_thread(
-                                check_devices, self.cfg, check.get("driver"), check.get("record") is True)
+                            if self.busy:
+                                info["check"] = "busy"
+                            elif self.desktop and body.get("desktop") and check.get("record") and not cfg.target:
+                                info["check"] = "window_missing"
+                            else:
+                                info["check"] = await asyncio.to_thread(
+                                    check_devices, cfg, check.get("driver"), check.get("record") is True)
                         await reply("hello.ok", info)
                 elif sid != paired[0]:
                     error = "session_mismatch"
@@ -235,11 +271,13 @@ class Bridge:
                 elif kind == "session.open" and not session:
                     if self.busy:
                         error = "busy"
-                    elif body.get("driver") not in ("none", self.cfg.driver) or type(body.get("record")) is not bool or (body["record"] and not self.cfg.obs):
+                    elif body.get("driver") not in ("none", cfg.driver) or type(body.get("record")) is not bool or (body["record"] and not cfg.obs):
                         error = "unsupported_capability"
+                    elif body["record"] and (self.desktop or cfg.managed) and not cfg.target:
+                        error = "window_missing"
                     else:
-                        owns = self.busy = True
-                        session = Session(self.cfg, ws, sid, paired[1], body)
+                        owns = True
+                        self.active = session = Session(cfg, ws, sid, paired[1], body)
                         try:
                             await session.open()
                         except FileExistsError:
@@ -248,11 +286,13 @@ class Bridge:
                         except Exception as exc:
                             if not session.log:
                                 session = None
-                            error = str(exc) if str(exc) in ("obs_busy", "lsl_no_consumer") else "device_open_failed"
+                            error = str(exc) if str(exc) in ("obs_busy", "obs_audio", "window_missing", "lsl_no_consumer") else "device_open_failed"
                             if session:
                                 session.stop_reason = error
                             print("Device open failed:", type(exc).__name__, flush=True)
                         else:
+                            if self.desktop:
+                                self.desktop.watch(session)
                             await reply("session.ready", session.report)
                 elif kind == "marker.request" and session:
                     response = session.marker(rid, body, received)
@@ -261,7 +301,8 @@ class Bridge:
                     session.report["sdk_counts"] = body.get("counts")
                     closing, session = session, None
                     result = await closing.close()
-                    owns = self.busy = False
+                    self.active = None
+                    owns = False
                     await reply("session.closed", result)
                     break
                 else:
@@ -274,7 +315,8 @@ class Bridge:
             if session:
                 closing, session = session, None
                 await closing.close("disconnected")
-                owns = self.busy = False
+                self.active = None
+                owns = False
             try:
                 await asyncio.wait_for(ws.wait_closed(), timeout=2)
             except asyncio.TimeoutError:
@@ -291,4 +333,4 @@ class Bridge:
                     await session.close("disconnected")
             finally:
                 if owns:
-                    self.busy = False
+                    self.active = None

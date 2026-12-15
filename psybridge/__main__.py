@@ -16,6 +16,7 @@ from .service import Bridge
 def parse_args(args=None):
     p = argparse.ArgumentParser(description="Local PsyGames WebSocket service")
     mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--desktop", action="store_true", help="Run the Windows tray app")
     mode.add_argument("--check-obs", action="store_true", help="Check managed video readiness and exit without recording")
     mode.add_argument("--managed", action="store_true", help="Private launcher pipe, stop on stdin EOF")
     p.add_argument("--port", type=int, default=18761)
@@ -27,9 +28,9 @@ def parse_args(args=None):
     p.add_argument("--obs", action="store_true", help="Enable OBS access, including portable startup in managed mode")
     p.add_argument("--obs-port", type=int, help="Use an existing OBS on this port instead of portable startup")
     config = p.parse_args(args)
-    if config.check_obs:
+    if config.check_obs or config.desktop:
         config.obs = True
-    discover_obs = (config.managed or config.check_obs) and not os.getenv("PSY_OBS_PASSWORD")
+    discover_obs = (config.managed or config.check_obs or config.desktop) and not os.getenv("PSY_OBS_PASSWORD")
     if config.obs_port is None and not discover_obs:
         config.obs_port = 4455
     if config.driver == "serial" and not config.serial_port:
@@ -65,6 +66,9 @@ async def run(config):
 
 def main():
     config = parse_args()
+    if config.desktop:
+        from .desktop import launch
+        return launch(config)
     if config.check_obs:
         with open(os.devnull, "w") as sink, redirect_stderr(sink):
             status = check_devices(config, "none", True)
