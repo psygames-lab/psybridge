@@ -66,7 +66,7 @@ The diagram follows one accepted marker request. The SDK samples the clocks at t
 
 `marker.accepted` means the request entered the queue. `marker.result` reports the driver outcome. Check the EEG recording for receipt. A rejected request returns `marker.rejected` instead. The SDK never retries automatically.
 
-The SDK writes the events and clock observations. PsyBridge writes `bridge.json`, `markers.jsonl` and any `gameplay.*` recording under `output/<session_id>/`. You can keep the two folders separate. The service refuses to overwrite a marker log.
+The SDK writes the events and clock observations. PsyBridge writes `bridge.json`, `markers.jsonl` and any `<session_id>_gameplay.*` recording under `output/<session_id>/`. You can keep the two folders separate. The service refuses to overwrite a marker log.
 
 Wait for the client to finish closing the session before starting another run or pressing Ctrl+C. After an interruption, keep both sets of files and start a new session. Replaying markers would give them the wrong acquisition time.
 
@@ -78,7 +78,7 @@ Install all optional drivers with `.\.venv\Scripts\python -m pip install -e ".[d
 |---|---|
 | `--driver mock` | Simulates the output and records each result. |
 | `--driver loop` | Writes and reads back one byte through a pyserial software loop. |
-| `--driver lsl` | Publishes a single-channel, irregular-rate int32 stream named `PsyGames` of type `Markers`. The session ID is the `source_id`. Connect a receiver within 15 seconds or startup fails with `lsl_no_consumer`. Each result includes the LSL timestamp. |
+| `--driver lsl` | Publishes a single-channel, irregular-rate int32 stream named `PsyGames` of type `Markers`. Read the random `source_id` from `bridge.json` → `lsl_source_id`. This keeps participant codes out of network discovery. Older releases used the session ID. Connect a receiver within 15 seconds or startup fails with `lsl_no_consumer`. Each result includes the LSL timestamp. |
 | `--driver serial --serial-port COM5 --baud 115200` | Substitute your port. The device must accept one byte per marker (1–255, 8N1). The driver does not issue a reset byte, set pulse width or wait for a hardware acknowledgment. |
 | `--obs --obs-port 4455` | Allow an SDK to request recording. Start OBS, configure window and audio sources, enable its WebSocket server and set `PSY_OBS_PASSWORD` in the Bridge environment. For recording alone, select `none` in the SDK. |
 

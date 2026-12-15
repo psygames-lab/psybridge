@@ -2,6 +2,9 @@ import asyncio
 import json
 import re
 import time
+import uuid
+
+from websockets.protocol import State
 from collections import Counter
 from copy import copy
 
@@ -49,20 +52,38 @@ class Session:
         temp.write_text(json.dumps(self.report, ensure_ascii=False, indent=2), encoding="utf8")
         temp.replace(self.folder / "bridge.json")
 
+    def check_active(self):
+        if self.stop_reason or self.ws.state != State.OPEN:
+            self.stop_reason = self.stop_reason or "disconnected"
+            raise RuntimeError(self.stop_reason)
+
     async def open(self):
+        self.check_active()
+        source = self.sid
+        if self.report["driver"] == "lsl":
+            # Session filenames contain a participant code. Never advertise it on the LAN.
+            source = self.report["lsl_source_id"] = uuid.uuid4().hex
         self.folder.mkdir(parents=True, exist_ok=True)
         self.log = (self.folder / "markers.jsonl").open("x", encoding="utf8")
         self.save()
-        self.output = await asyncio.to_thread(MarkerOutput, self.report["driver"], self.sid,
+        self.output = await asyncio.to_thread(MarkerOutput, self.report["driver"], source,
                                               self.cfg.serial_port, self.cfg.baud)
         if self.output.driver == "lsl":
-            print(f"Waiting for LSL consumer: PsyGames / {self.sid} (15s)", flush=True)
-            if not await asyncio.to_thread(self.output.out.wait_for_consumers, 15):
-                raise RuntimeError("lsl_no_consumer")
+            print(f"Waiting for LSL consumer: PsyGames / {source} (15s)", flush=True)
+            deadline = time.monotonic() + 15
+            while True:
+                self.check_active()
+                if await asyncio.to_thread(self.output.out.wait_for_consumers, 0.2):
+                    break
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("lsl_no_consumer")
+        self.check_active()
         if self.record:
             self.recorder = await asyncio.to_thread(Recorder, self.cfg.obs_port)
             self.report["obs"] = {"status": "starting"}
-            self.report["obs"] = await asyncio.to_thread(self.recorder.start, self.cfg.target)
+            self.check_active()
+            self.report["obs"] = await asyncio.to_thread(self.recorder.start, self.cfg.target, self.check_active)
+            self.check_active()
             self.monitor = asyncio.create_task(self.watch_obs())
         self.report["status"] = "active"
         self.save()
@@ -128,6 +149,8 @@ class Session:
 
     def dispatch(self, code):
         start = now()
+        if self.stop_reason or self.ws.state != State.OPEN:
+            return dict(status="cancelled", reason=self.stop_reason or "disconnected")
         try:
             result = self.output.send(code)
         except Exception as exc:
@@ -239,6 +262,8 @@ class Bridge:
                     await ws.send(json.dumps(message(name, sid, rid, data)))
 
                 error = None
+                if ws.state != State.OPEN or (session and session.stop_reason):
+                    break
                 if packet.get("v") != VERSION:
                     error = "unsupported_version"
                 elif not valid_id(sid) or not valid_id(rid) or not isinstance(body, dict):
@@ -257,7 +282,7 @@ class Bridge:
                         if isinstance(check, dict):
                             if self.busy:
                                 info["check"] = "busy"
-                            elif self.desktop and body.get("desktop") and check.get("record") and not cfg.target:
+                            elif check.get("record") and (self.desktop or cfg.managed) and not cfg.target:
                                 info["check"] = "window_missing"
                             else:
                                 info["check"] = await asyncio.to_thread(
@@ -288,7 +313,7 @@ class Bridge:
                                 session = None
                             error = str(exc) if str(exc) in ("obs_busy", "obs_audio", "window_missing", "lsl_no_consumer") else "device_open_failed"
                             if session:
-                                session.stop_reason = error
+                                session.stop_reason = session.stop_reason or error
                             print("Device open failed:", type(exc).__name__, flush=True)
                         else:
                             if self.desktop:

@@ -186,7 +186,7 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
             obs.stop_record.assert_called_once()
             self.assertEqual(result["body"]["reason"], "obs_paused")
             self.assertEqual(result["body"]["status"], "interrupted")
-            self.assertEqual((self.folder / "s1/gameplay.mkv").read_bytes(), b"partial")
+            self.assertEqual((self.folder / "s1/s1_gameplay.mkv").read_bytes(), b"partial")
 
     async def test_occupied_obs_not_stopped(self):
         with patch("obsws_python.ReqClient") as client:

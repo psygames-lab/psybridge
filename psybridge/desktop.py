@@ -125,6 +125,9 @@ class Desktop:
     async def revoke(self, origin):
         self.sites.discard(origin)
         self.save()
+        session = self.bridge.active
+        if session and self.clients.get(session.ws) == origin:
+            session.stop_reason = "site_revoked"
         for ws, label in list(self.clients.items()):
             if label == origin:
                 await ws.close(1008, "site_revoked")

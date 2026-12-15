@@ -145,7 +145,7 @@ class Recorder:
         finally:
             self.client.disconnect()
 
-    def start(self, target=None):
+    def start(self, target=None, check_active=None):
         if self.client.get_record_status().output_active:
             raise RuntimeError("obs_busy")
         if target:
@@ -153,6 +153,8 @@ class Recorder:
         scene = self.client.get_current_program_scene().scene_name
         if target and scene != self.scene.name:
             raise RuntimeError("window_missing")
+        if check_active:
+            check_active()
         self.client.start_record()
         self.owned = True
         for _ in range(50):
@@ -178,7 +180,7 @@ class Recorder:
                 changed = self.scene_changed()
                 source = Path(self.client.stop_record().output_path)
                 self.owned = False
-                target = folder / ("gameplay" + source.suffix)
+                target = folder / (folder.name + "_gameplay" + source.suffix)
                 for i in range(51):
                     try:
                         # Wait for OBS to release the muxer before a cross-volume move.

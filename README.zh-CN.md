@@ -62,11 +62,11 @@ SDK 写入行为事件和对时观测，Bridge 管理设备并写入发送记录
 |---|---|
 | `--driver mock` | 软件模拟结果 |
 | `--driver loop` | 通过 pyserial 回环读回同一字节，结果为模拟 |
-| `--driver lsl` | 就绪前创建不规则采样、单通道 int32 的 PsyGames / Markers 流，以会话 ID 为 source_id。推送时记录 LSL 时间。Bridge 等待最多 15 秒，确认有订阅者后才允许首个锚点。无订阅时报告 lsl_no_consumer |
+| `--driver lsl` | 就绪前创建不规则采样、单通道 int32 的 PsyGames / Markers 流，网络发现使用随机 source_id，见 `bridge.json` 的 `lsl_source_id`。推送时记录 LSL 时间。Bridge 等待最多 15 秒，确认有订阅者后才允许首个锚点。无订阅时报告 lsl_no_consumer |
 | `--driver serial --serial-port COM5 --baud 115200` | 示例端口需换为实际端口。仅支持写一个研究码字节的 8N1 设备，码值 1–255。无自动补零、脉宽控制或硬件回执 |
 | `--obs --obs-port 4455` | 允许请求录制。先启动 OBS 并配置窗口、应用音频和 WebSocket。密码通过环境变量 `PSY_OBS_PASSWORD` 传入。录制期间保持场景和手动录制状态不变 |
 
-在 `output/<session_id>/` 写入 `bridge.json`、`markers.jsonl` 和启用时的 `gameplay.*`。SDK 文件可存放在独立目录。已存在的打标日志拒绝覆盖。中断时不要重放标记。软件返回不能证明 EEG 收码。
+在 `output/<session_id>/` 写入 `bridge.json`、`markers.jsonl` 和启用时的 `<session_id>_gameplay.*`。SDK 文件可存放在独立目录。已存在的打标日志拒绝覆盖。中断时不要重放标记。软件返回不能证明 EEG 收码。
 
 Bridge 每秒及结束时检查 OBS 录制状态。检测到暂停会中断会话并保留已录片段。短于轮询间隔的暂停可能漏检。录像归档时会检查文件非空，实际画面与声音请用实验场景单独确认。
 

@@ -1,6 +1,8 @@
 import asyncio
 import json
 import tempfile
+import threading
+from unittest.mock import patch
 import unittest
 from pathlib import Path
 
@@ -42,6 +44,42 @@ class DesktopTest(unittest.IsolatedAsyncioTestCase):
         site, future = self.app.pending
         self.assertEqual(site, self.origin)
         future.set_result(allowed)
+
+    async def test_native_video_check_requires_the_same_window_as_open(self):
+        with patch("psybridge.service.target_for", return_value=None):
+            ws = await self.hello(None, sdk="psygodot", desktop=False, token=self.app.bridge.token,
+                                  check={"driver": "mock", "record": True})
+            self.assertEqual(json.loads(await ws.recv())["body"]["check"], "window_missing")
+            await ws.send(json.dumps(message("session.open", "game", "open", dict(driver="mock", record=True))))
+            self.assertEqual(json.loads(await ws.recv())["body"]["reason"], "window_missing")
+
+    async def test_revoke_while_waiting_for_lsl_does_not_start_obs(self):
+        self.cfg.driver = "lsl"
+        self.app.sites.add(self.origin)
+        waiting, release = threading.Event(), threading.Event()
+
+        def subscribe(timeout):
+            waiting.set()
+            return release.wait(2)
+
+        with patch("psybridge.service.target_for", return_value="game"), \
+                patch("psybridge.service.MarkerOutput") as output, patch("psybridge.service.Recorder") as recorder:
+            output.return_value.driver = "lsl"
+            output.return_value.out.wait_for_consumers.side_effect = subscribe
+            ws = await self.hello(self.origin, driver="lsl")
+            await ws.recv()
+            await ws.send(json.dumps(message("session.open", "game", "open", dict(driver="lsl", record=True))))
+            self.assertTrue(await asyncio.to_thread(waiting.wait, 2))
+            await self.app.revoke(self.origin)
+            release.set()
+            async with asyncio.timeout(3):
+                while self.app.bridge.busy:
+                    await asyncio.sleep(0.01)
+            recorder.assert_not_called()
+            report = json.loads((self.root / "web/game/bridge.json").read_text())
+            self.assertEqual(report["reason"], "site_revoked")
+            self.assertNotEqual(report["lsl_source_id"], "game")
+            self.assertEqual(output.call_args.args[1], report["lsl_source_id"])
 
     async def test_remember_revoke_and_ignore_web_output_path(self):
         ws = await self.hello(self.origin)
