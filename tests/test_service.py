@@ -11,11 +11,34 @@ from websockets.asyncio.server import serve
 from websockets.exceptions import InvalidStatus
 
 from psybridge.__main__ import parse_args
+from psybridge.capture import target_for
 from psybridge.devices import MarkerOutput, check_devices, connect_obs
 from psybridge.service import Bridge, Session, message
 
 
 class ServiceTest(unittest.IsolatedAsyncioTestCase):
+    def test_unreal_requires_a_native_window(self):
+        for window in (None, 0, -1, True, "123"):
+            self.assertIsNone(target_for(dict(sdk="psyunreal", window=window)))
+        self.assertEqual(target_for(dict(sdk="psyunreal", window=123)), 123)
+        self.assertIsNone(target_for(dict(sdk="unknown", window=123)))
+
+    async def test_managed_unreal_video_targets_only_the_game(self):
+        self.cfg.managed = self.cfg.obs = True
+        self.ws = await self.enterAsyncContext(connect(self.url))
+        with patch("psybridge.service.Recorder") as recorder:
+            client = recorder.return_value
+            client.start.return_value = {"status": "recording"}
+            client.close.return_value = {"status": "archived", "video": "sample.mkv"}
+            await self.ask("hello", dict(token="test-key", clock_id="ue.platform_time",
+                                         sdk="psyunreal", sdk_version="0.3.0", window=123))
+            ready = await self.ask("session.open", dict(driver="mock", record=True))
+            self.assertEqual(ready["type"], "session.ready")
+            self.assertEqual(client.start.call_args.args[0], 123)
+            closed = await self.ask("session.close", dict(counts={}))
+            self.assertEqual(closed["body"]["obs"]["status"], "archived")
+            client.close.assert_called_once_with(self.folder / "s1")
+
     async def asyncSetUp(self):
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.cfg = parse_args(["--output", str(self.folder)])

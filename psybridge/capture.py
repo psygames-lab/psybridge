@@ -10,7 +10,8 @@ def target_for(body):
         tag = body.get("window")
         if isinstance(tag, str) and re.fullmatch(r"PsyWeb-[a-f0-9-]{36}", tag):
             return tag
-    elif body.get("sdk") == "psygodot" and type(body.get("window")) is int:
+    elif (body.get("sdk") in ("psygodot", "psyunreal")
+          and type(body.get("window")) is int and body["window"] > 0):
         return body["window"]
     return None
 
