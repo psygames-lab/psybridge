@@ -22,6 +22,12 @@ Extract **PsyBridge Desktop** and open **PsyBridge Desktop.exe**. Keep the bundl
 
 Desktop and the CLI share one service implementation. Run one listener per port. The CLI below supports explicit operator-managed scenes and keys under **Advanced**.
 
+### Unity players
+
+[PsyUnity](https://github.com/psygames-lab/psyunity) 0.2.0 supports standalone Windows players. Desktop lists supported SDKs in the `native_windows` field of its local `desktop.json`. Keep this file private because it contains a temporary credential. Games can also ship the CLI build in `PsyBridge/PsyBridge.exe` with its dependencies for private sessions. Older Desktop builds can handle Mock alone. Unity video requires an updated Desktop or private helper.
+
+In Pearl Drift, press F1, enable recording and choose **MOCK** and **OBS** independently. Video alone uses driver `none`. Keep the player window visible with a unique title. Only its window and application audio are requested. Missing or ambiguous windows block capture. Press F2 and wait for the video, marker logs and behavioral files to finish in the same game session folder.
+
 ### Marker monitor
 
 **Preview 243** shows a local example before the first session, without writing a log or sending a trigger. For live input select **Mock** in the game and send a test marker or start a run. Pick a row to inspect it and click **Latest** to follow new arrivals. Each new session replaces the previous view. The monitor keeps the latest 100 results and rejections. **Open folder** gives access to the complete `markers.jsonl`.

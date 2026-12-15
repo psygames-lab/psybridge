@@ -10,6 +10,7 @@ from typing import NamedTuple
 
 from websockets.asyncio.server import serve
 
+from .capture import NATIVE_WINDOWS
 from .service import Bridge, now
 
 ORIGIN = re.compile(r"https://[a-zA-Z0-9.-]+(?::[0-9]+)?|http://(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]+)?")
@@ -142,7 +143,7 @@ class Desktop:
         async with serve(self.handle, "127.0.0.1", self.cfg.port,
                          origins=[None, ORIGIN], max_size=16384) as server:
             self.cfg.port = server.sockets[0].getsockname()[1]
-            data = dict(port=self.cfg.port, token=self.bridge.token)
+            data = dict(port=self.cfg.port, token=self.bridge.token, native_windows=NATIVE_WINDOWS)
             temp = self.discovery.with_suffix(".tmp")
             temp.write_text(json.dumps(data), encoding="utf8")
             temp.replace(self.discovery)

@@ -4,13 +4,15 @@ import re
 import secrets
 import time
 
+NATIVE_WINDOWS = ("psygodot", "psyunreal", "psyunity")
+
 
 def target_for(body):
     if body.get("sdk") == "psyweb":
         tag = body.get("window")
         if isinstance(tag, str) and re.fullmatch(r"PsyWeb-[a-f0-9-]{36}", tag):
             return tag
-    elif (body.get("sdk") in ("psygodot", "psyunreal")
+    elif (body.get("sdk") in NATIVE_WINDOWS
           and type(body.get("window")) is int and body["window"] > 0):
         return body["window"]
     return None

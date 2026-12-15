@@ -17,11 +17,21 @@ from psybridge.service import Bridge, Session, message
 
 
 class ServiceTest(unittest.IsolatedAsyncioTestCase):
-    def test_unreal_requires_a_native_window(self):
-        for window in (None, 0, -1, True, "123"):
-            self.assertIsNone(target_for(dict(sdk="psyunreal", window=window)))
-        self.assertEqual(target_for(dict(sdk="psyunreal", window=123)), 123)
+    def test_native_capture_requires_a_window_handle(self):
+        for sdk in ("psygodot", "psyunreal", "psyunity"):
+            for window in (None, 0, -1, True, "123"):
+                self.assertIsNone(target_for(dict(sdk=sdk, window=window)))
+            self.assertEqual(target_for(dict(sdk=sdk, window=123)), 123)
         self.assertIsNone(target_for(dict(sdk="unknown", window=123)))
+
+    async def test_managed_unity_video_rejects_missing_handle(self):
+        self.cfg.managed = self.cfg.obs = True
+        self.ws = await self.enterAsyncContext(connect(self.url))
+        await self.ask("hello", dict(token="test-key", clock_id="stopwatch", sdk="psyunity"))
+        with patch("psybridge.service.Recorder") as recorder:
+            reply = await self.ask("session.open", dict(driver="none", record=True))
+            self.assertEqual(reply["body"]["reason"], "window_missing")
+            recorder.assert_not_called()
 
     async def test_managed_unreal_video_targets_only_the_game(self):
         self.cfg.managed = self.cfg.obs = True

@@ -45,6 +45,24 @@ class DesktopTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(site, self.origin)
         future.set_result(allowed)
 
+    async def test_unity_video_uses_native_session_folder_and_window(self):
+        info = json.loads(self.app.discovery.read_text())
+        self.assertIn("psyunity", info["native_windows"])
+        folder = self.root / "Unity"
+        ws = await self.hello(None, sdk="psyunity", desktop=False, token=info["token"],
+                              window=123, output=str(folder), driver="none")
+        self.assertEqual(json.loads(await ws.recv())["type"], "hello.ok")
+        with patch("psybridge.service.Recorder") as recorder:
+            client = recorder.return_value
+            client.start.return_value = {"status": "recording"}
+            client.close.return_value = {"status": "archived", "video": "game_gameplay.mkv"}
+            await ws.send(json.dumps(message("session.open", "game", "open", dict(driver="none", record=True))))
+            self.assertEqual(json.loads(await ws.recv())["type"], "session.ready")
+            self.assertEqual(client.start.call_args.args[0], 123)
+            await ws.send(json.dumps(message("session.close", "game", "close", dict(counts={}))))
+            self.assertEqual(json.loads(await ws.recv())["body"]["obs"]["status"], "archived")
+            client.close.assert_called_once_with(folder / "game")
+
     async def test_native_video_check_requires_the_same_window_as_open(self):
         with patch("psybridge.service.target_for", return_value=None):
             ws = await self.hello(None, sdk="psygodot", desktop=False, token=self.app.bridge.token,
